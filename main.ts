@@ -1,59 +1,54 @@
-// Algorithm: parse the JSON array, recursively flatten nested plain objects
-// into dot-joined keys while keeping arrays as compact JSON strings, collect
-// every column name, sort them lexicographically, then write the header plus
-// one CSV row per input object using RFC 4180 quoting.
-// Empty nested objects contribute no column; null or missing fields print as empty strings.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-// Flatten nested plain objects into dotted keys; arrays stay compact JSON.
-function flattenInto(obj, prefix, row) {
+function* flattenEntries(obj, prefix) {
   for (const key of Object.keys(obj)) {
-    const val = obj[key];
-    const col = prefix === "" ? key : prefix + "." + key;
-    if (val !== null && typeof val === "object" && !Array.isArray(val)) {
-      flattenInto(val, col, row);
+    const value = obj[key];
+    const column = prefix ? prefix + "." + key : key;
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      yield* flattenEntries(value, column);
     } else {
-      row.set(col, val);
+      yield [column, value];
     }
   }
 }
 
-function cellText(val) {
-  if (val === null || val === undefined) return "";
-  if (Array.isArray(val)) return JSON.stringify(val);
-  if (typeof val === "string") return val;
-  return String(val);
+function cellToText(value) {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return JSON.stringify(value);
+  if (typeof value === "string") return value;
+  return String(value);
 }
 
-function csvField(s) {
-  if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
-  return s;
-}
-
-function solveText(text) {
-  const rowsIn = JSON.parse(text);
-  const rows = [];
-  const colSet = new Set();
-  for (const obj of rowsIn) {
-    const row = new Map();
-    flattenInto(obj, "", row);
-    for (const c of row.keys()) colSet.add(c);
-    rows.push(row);
+function quoteField(field) {
+  if (/[",\n\r]/.test(field)) {
+    return '"' + field.replace(/"/g, '""') + '"';
   }
-  const cols = [...colSet].sort();
-  const lines = [cols.map(csvField).join(",")];
-  for (const row of rows) {
-    lines.push(cols.map((c) => csvField(cellText(row.get(c)))).join(","));
+  return field;
+}
+
+function toCsv(text) {
+  const inputRows = JSON.parse(text);
+  const table = [];
+  const columnSet = new Set();
+  for (const record of inputRows) {
+    const cells = new Map(flattenEntries(record, ""));
+    for (const column of cells.keys()) columnSet.add(column);
+    table.push(cells);
+  }
+  const columns = [...columnSet].sort();
+  const lines = [columns.map(quoteField).join(",")];
+  for (const cells of table) {
+    lines.push(columns.map((c) => quoteField(cellToText(cells.get(c)))).join(","));
   }
   return lines.join("\n") + "\n";
 }
 
-const inDir = process.env.MAKEFUN_INPUT_DIR || "/input";
-const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
-mkdirSync(outDir, { recursive: true });
-for (const name of readdirSync(inDir).sort()) {
+const inputDir = process.env.MAKEFUN_INPUT_DIR || "/input";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+mkdirSync(outputDir, { recursive: true });
+for (const name of readdirSync(inputDir).sort()) {
   if (!name.endsWith(".in")) continue;
-  const text = readFileSync(join(inDir, name), "utf8");
-  writeFileSync(join(outDir, name.slice(0, -3) + ".out"), solveText(text));
+  const csv = toCsv(readFileSync(join(inputDir, name), "utf8"));
+  writeFileSync(join(outputDir, name.slice(0, -3) + ".out"), csv);
 }

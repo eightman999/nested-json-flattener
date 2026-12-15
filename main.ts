@@ -2,6 +2,7 @@
 // into dot-joined keys while keeping arrays as compact JSON strings, collect
 // every column name, sort them lexicographically, then write the header plus
 // one CSV row per input object using RFC 4180 quoting.
+// Empty nested objects contribute no column; null or missing fields print as empty strings.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 

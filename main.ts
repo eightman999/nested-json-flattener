@@ -1,54 +1,80 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-function* flattenEntries(obj, prefix) {
-  for (const key of Object.keys(obj)) {
-    const value = obj[key];
-    const column = prefix ? prefix + "." + key : key;
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      yield* flattenEntries(value, column);
+const FIELD_NEEDS_QUOTES = /[",\n\r]/;
+const DOUBLE_QUOTE = /"/g;
+
+function escapeCsvField(text) {
+  if (FIELD_NEEDS_QUOTES.test(text)) {
+    return '"' + text.replace(DOUBLE_QUOTE, '""') + '"';
+  }
+  return text;
+}
+
+function flattenInto(value, prefix, cells) {
+  for (const key of Object.keys(value)) {
+    const child = value[key];
+    const column = prefix === "" ? key : prefix + "." + key;
+    if (child !== null && typeof child === "object" && !Array.isArray(child)) {
+      flattenInto(child, column, cells);
     } else {
-      yield [column, value];
+      cells.set(column, child);
     }
   }
 }
 
-function cellToText(value) {
+function valueToFieldText(value) {
   if (value === null || value === undefined) return "";
   if (Array.isArray(value)) return JSON.stringify(value);
   if (typeof value === "string") return value;
   return String(value);
 }
 
-function quoteField(field) {
-  if (/[",\n\r]/.test(field)) {
-    return '"' + field.replace(/"/g, '""') + '"';
-  }
-  return field;
-}
+function jsonToCsv(jsonText) {
+  const records = JSON.parse(jsonText);
 
-function toCsv(text) {
-  const inputRows = JSON.parse(text);
-  const table = [];
+  const rows = new Array(records.length);
   const columnSet = new Set();
-  for (const record of inputRows) {
-    const cells = new Map(flattenEntries(record, ""));
-    for (const column of cells.keys()) columnSet.add(column);
-    table.push(cells);
+  for (let i = 0; i < records.length; i++) {
+    const cells = new Map();
+    flattenInto(records[i], "", cells);
+    for (const column of cells.keys()) {
+      columnSet.add(column);
+    }
+    rows[i] = cells;
   }
+
   const columns = [...columnSet].sort();
-  const lines = [columns.map(quoteField).join(",")];
-  for (const cells of table) {
-    lines.push(columns.map((c) => quoteField(cellToText(cells.get(c)))).join(","));
+  const columnCount = columns.length;
+
+  const lines = new Array(rows.length + 1);
+  const headerFields = new Array(columnCount);
+  for (let c = 0; c < columnCount; c++) {
+    headerFields[c] = escapeCsvField(columns[c]);
   }
+  lines[0] = headerFields.join(",");
+
+  for (let r = 0; r < rows.length; r++) {
+    const cells = rows[r];
+    const fields = new Array(columnCount);
+    for (let c = 0; c < columnCount; c++) {
+      fields[c] = escapeCsvField(valueToFieldText(cells.get(columns[c])));
+    }
+    lines[r + 1] = fields.join(",");
+  }
+
   return lines.join("\n") + "\n";
 }
 
 const inputDir = process.env.MAKEFUN_INPUT_DIR || "/input";
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+
 mkdirSync(outputDir, { recursive: true });
-for (const name of readdirSync(inputDir).sort()) {
+
+const entryNames = readdirSync(inputDir).sort();
+for (const name of entryNames) {
   if (!name.endsWith(".in")) continue;
-  const csv = toCsv(readFileSync(join(inputDir, name), "utf8"));
-  writeFileSync(join(outputDir, name.slice(0, -3) + ".out"), csv);
+  const inputPath = join(inputDir, name);
+  const outputPath = join(outputDir, name.slice(0, -3) + ".out");
+  writeFileSync(outputPath, jsonToCsv(readFileSync(inputPath, "utf8")));
 }

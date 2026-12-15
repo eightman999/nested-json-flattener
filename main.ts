@@ -1,3 +1,7 @@
+// Algorithm: parse the JSON array, recursively flatten nested plain objects
+// into dot-joined keys while keeping arrays as compact JSON strings, collect
+// every column name, sort them lexicographically, then write the header plus
+// one CSV row per input object using RFC 4180 quoting.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
